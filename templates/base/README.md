@@ -77,7 +77,7 @@ Before creating or adding a native platform, the CLI checks your machine and sto
 - **iOS (macOS only):** Xcode command line tools.
 - **Android:** a JDK (17), `ANDROID_HOME` (or `ANDROID_SDK_ROOT`) and `NDK_HOME`.
 
-See the [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/).
+Each platform guide lists its requirements: [Windows](https://bini.js.org/docs/platform-windows#requirements), [macOS](https://bini.js.org/docs/platform-macos#requirements), [Linux](https://bini.js.org/docs/platform-linux#requirements), [Android](https://bini.js.org/docs/platform-android#requirements), [iOS](https://bini.js.org/docs/platform-ios#requirements).
 
 ---
 
@@ -161,8 +161,8 @@ Run these from inside the project (or a subfolder up to 5 levels below its root)
 **Removing.** Removing Android or iOS deletes `src-tauri/gen/android` or `src-tauri/gen/apple` (for Android this includes the keystore copy and `keystore.properties` inside it), and the matching scripts in `package.json` if you have not changed them. A `keystore.jks` in the project root is kept in this case. `desktop` shares `src-tauri/` with the mobile targets, so it can only be removed together with them (otherwise the CLI warns and exits with `2`). Removing everything native:
 
 - deletes all of `src-tauri/` (including any Rust code you wrote);
-- removes the native scripts (if unchanged) and every `@tauri-apps/*` package and `cross-env` from `package.json`, and runs your package manager's uninstall for them (`bini-native` is left in place);
-- replaces `src/main.{{MAIN_EXT}}` with the latest template, which has no Tauri imports;
+- removes the native scripts (if unchanged) from `package.json`, then runs your package manager's uninstall for every `@tauri-apps/*` package (including plugins that `bini-native` installed), `cross-env` and `bini-native`. If the uninstall fails, the CLI removes them from `package.json` by hand and asks you to run `{{PM}} install`;
+- replaces `src/main.{{MAIN_EXT}}` with the latest template only if it still contains a polyfill block written by an older `bini-native`. Current `bini-native` never edits your source files, so otherwise the file is left alone;
 - deletes `.env.signing`, `keystore.jks`, and any `*.p12`, `*.pfx`, `*.p8`, `*.mobileprovision`, `*.jks` or `*.keystore` file in the project root.
 
 `vite.config` and `.gitignore` are left unchanged. Removing asks for confirmation unless you pass `--yes` (which is required when there is no terminal).
@@ -264,7 +264,7 @@ Signing files (`*.jks`, `*.keystore`, `*.p12`, `*.pfx`, `*.p8`, `*.mobileprovisi
 
 Running `sign` again on a platform that is already configured asks before replacing anything.
 
-Tauri signing guides: [macOS](https://v2.tauri.app/distribute/sign/macos/), [Windows](https://v2.tauri.app/distribute/sign/windows/), [Linux](https://v2.tauri.app/distribute/sign/linux/), [iOS](https://v2.tauri.app/distribute/sign/ios/), [Android](https://v2.tauri.app/distribute/sign/android/).
+Signing guides: [Windows](https://bini.js.org/docs/platform-windows#code-signing), [macOS](https://bini.js.org/docs/platform-macos#code-signing), [Linux](https://bini.js.org/docs/platform-linux#code-signing), [iOS](https://bini.js.org/docs/platform-ios#code-signing), [Android](https://bini.js.org/docs/platform-android#code-signing).
 
 ---
 
@@ -272,7 +272,7 @@ Tauri signing guides: [macOS](https://v2.tauri.app/distribute/sign/macos/), [Win
 
 - File-based routing, layouts, and code splitting (**bini-router**)
 - API routes in `src/app/api/` (Vite middleware in dev, **bini-server** in production)
-- Static site generation (**bini-ssg**) from `render()` in `src/main.{{MAIN_EXT}}`
+- Static site generation (**bini-ssg** with **bini-router**): every route is pre-rendered at build time, and `src/main.{{MAIN_EXT}}` hydrates it in the browser
 - Dev overlay with error highlighting (**bini-overlay**)
 - Environment variables (**bini-env**)
 - Lint and format with **Oxlint** and **Oxfmt**{{TS_NOTE}}
@@ -281,13 +281,23 @@ Tauri signing guides: [macOS](https://v2.tauri.app/distribute/sign/macos/), [Win
 
 ## Desktop and mobile (Tauri v2)
 
-Native targets add `src-tauri/` and the scripts above. Tauri scripts set `TAURI=true` so the dev server binds to `0.0.0.0:3000` (or `TAURI_DEV_HOST`) and does not open a browser. Tauri starts the dev server with `{{PM}} run dev:native` and loads `http://localhost:3000`. Release builds run `{{PM}} run build` first, so the native app ships the same prerendered HTML as the web (`dist/`).
+Native targets add `src-tauri/` and the scripts above. Tauri scripts set `TAURI=true` (the config also treats a Tauri-set `TAURI_ENV_PLATFORM` as Tauri), so the dev server binds to `0.0.0.0:3000` (or `TAURI_DEV_HOST`), uses a fixed port and does not open a browser. Tauri starts the dev server with `{{PM}} run dev:native` and loads `http://localhost:3000`. Release builds run `{{PM}} run build` first, so the native app ships the same prerendered HTML as the web (`dist/`).
 
-See the [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/), and run `{{PM}} run doctor` to check your machine.
+See the platform guides linked under [Prerequisite checks](#prerequisite-checks), and run `{{PM}} run doctor` to check your machine.
 
 - **Desktop**: build on the OS you target; regenerate icons with `{{PM}} run tauri:icon`.
 - **Android**: commit `src-tauri/gen/android`; keep secrets out of git.
 - **iOS**: requires macOS with Xcode.
+
+### Native features (bini-native)
+
+`bini-native` is a Vite plugin that only does anything while Tauri runs the dev server or the build. It is loaded from `vite.config` and needs nothing in your own files: it injects its `virtual:bini-native` module into `src/main.{{MAIN_EXT}}` itself.
+
+- **Web APIs in the app:** during `tauri dev` it finds the native features your code uses (clipboard, notifications, dialogs, `window.open` and so on), installs the matching `@tauri-apps/plugin-*` packages, and routes those web APIs to the native plugins inside the app. In a normal browser nothing changes.
+- **`/api` in the app:** a Tauri build has no server. If `BINI_API_URL` (or `VITE_API_URL`) is set, `/api` calls go to that deployed API. Otherwise, if `src/app/api` exists, the compiled API bundle runs inside the app. That code must use web-standard APIs only, and the bundle, including any secrets it reads, ships with the app. In dev, `/api` is served from `src/app/api` as on the web.
+- **Rust side:** plugins for all platforms are added with `cargo tauri add`. Desktop-only and mobile-only plugins are only added to `Cargo.toml`, so register those in `src-tauri` yourself.
+
+See the [bini-native README](https://www.npmjs.com/package/bini-native) for the full list of supported plugins.
 
 ### Building in GitHub Actions
 

@@ -10,7 +10,10 @@ export default defineConfig(async ({ mode, isSsrBuild }): Promise<UserConfig> =>
   const env = loadEnv(mode, process.cwd(), '');
   const port = parseInt(env['PORT'] ?? '3000', 10);
 
-  const isTauri = env['TAURI'] === 'true' || process.env.TAURI === 'true';
+  // TAURI_ENV_PLATFORM is set by the Tauri CLI for beforeDevCommand/beforeBuildCommand,
+  // so a plain `tauri dev` / `tauri build` works without the TAURI flag too.
+  const isTauri =
+    env['TAURI'] === 'true' || process.env.TAURI === 'true' || Boolean(process.env.TAURI_ENV_PLATFORM);
   const tauriDevHost = process.env.TAURI_DEV_HOST;
   const isCodespace = !!env['CODESPACE_NAME'];
 
@@ -22,6 +25,9 @@ export default defineConfig(async ({ mode, isSsrBuild }): Promise<UserConfig> =>
       ? { clientPort: 443, overlay: false }
       : { overlay: false, host: 'localhost', protocol: 'ws' };
 
+  // bini-native is only installed in projects with a desktop or mobile target,
+  // so it is imported on demand. It wires Tauri and injects its virtual module
+  // into src/main.* by itself; nothing needs to be added to your own files.
   const nativePkg = 'bini-native';
   const native = isTauri && !isSsrBuild ? (await import(/* @vite-ignore */ nativePkg)).biniNative() : null;
 
@@ -111,11 +117,14 @@ export default defineConfig(async ({ mode, isSsrBuild }): Promise<UserConfig> =>
 
     css: {
       modules: { localsConvention: 'camelCase' },
-      devSourcemap: true,
+    },
+
+    dev: {
+      sourcemap: { css: true },
     },
 
     optimizeDeps: {
-      include: ['react', 'react-dom', 'react-router-dom'],
+      include: ['react', 'react-dom'],
     },
   };
 });

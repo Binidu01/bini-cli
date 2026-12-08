@@ -1,7 +1,11 @@
 {
   "name": "{{PROJECT_NAME}}",
+  "private": true,
   "type": "module",
   "version": "1.0.0",
+  "engines": {
+    "node": ">={{REQUIRED_NODE}}"
+  },
   "scripts": {
     "dev": "vite --host --open",
     "build": "{{BUILD_COMMAND}}",
@@ -16,21 +20,20 @@
     "check": "{{CHECK_COMMAND}}"
   },
   "dependencies": {
-    "react": "latest",
-    "react-dom": "latest",
-    "react-router-dom": "latest",
-    "hono": "latest",
-    "bini-router": "latest",
     "bini-env": "latest",
-    "bini-server": "latest"
+    "bini-router": "latest",
+    "bini-server": "latest",
+    "hono": "latest",
+    "react": "latest",
+    "react-dom": "latest"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "latest",
-    "vite": "latest",
-    "oxlint": "latest",
-    "oxfmt": "latest",
     "bini-deploy": "latest",
     "bini-overlay": "latest",
-    "bini-ssg": "latest"{{TS_DEPS}}{{TAILWIND_DEPS}}
+    "bini-ssg": "latest",
+    "oxfmt": "latest",
+    "oxlint": "latest",
+    "vite": "latest"{{TS_DEPS}}{{TAILWIND_DEPS}}
   }
 }

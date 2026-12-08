@@ -218,7 +218,7 @@ const WINDOWS_RESERVED_NAMES = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
 const INVALID_NAME_PATTERN = /^(\.|\.\.|-|npm$|node$)|[^a-z0-9\-.]/;
 const SUBCOMMANDS = new Set(["add", "sign", "remove", "doctor", "clean", "upgrade"]);
 const DEFAULT_ORG = "com.bini";
-const TAURI_PREREQUISITES_URL = "https://v2.tauri.app/start/prerequisites/";
+const DOCS_BASE = "https://bini.js.org/docs";
 
 const SLOW_STEP_MS = 300_000;
 const INSTALL_TIMEOUT_MS = 600_000;
@@ -478,9 +478,14 @@ function tauriCmd(pm: PackageManager, args: string[], localCli: boolean): { bin:
   return { bin: "npx", args: ["--yes", "@tauri-apps/cli", ...args] };
 }
 
-function printToolchainHint(pm: PackageManager): void {
+function prerequisitesUrls(platforms: TauriPlatform[], userOS: UserOS): string[] {
+  const pages = platforms.map((p) => (p === "desktop" ? userOS : p));
+  return [...new Set(pages)].map((page) => `${DOCS_BASE}/platform-${page}#requirements`);
+}
+
+function printToolchainHint(pm: PackageManager, platforms: TauriPlatform[], userOS: UserOS): void {
   log.info(`Check your toolchain with ${c.cyan(pmRun(pm, "doctor"))}`);
-  log.plain(`     ${c.dim(`Prerequisites: ${TAURI_PREREQUISITES_URL}`)}`);
+  for (const url of prerequisitesUrls(platforms, userOS)) log.plain(`     ${c.dim(`Prerequisites: ${url}`)}`);
 }
 
 /* ─────────────────────────── Preflight ─────────────────────────── */
@@ -573,7 +578,7 @@ function abortIfEnvBroken(platforms: TauriPlatform[], userOS: UserOS): void {
   if (missing.length === 0) return;
   for (const ch of missing) log.warn(`${ch.name} not found. ${ch.hint}`);
   log.error("Missing prerequisites. Install them, then retry.");
-  log.info(`Full list: ${TAURI_PREREQUISITES_URL}`);
+  for (const url of prerequisitesUrls(platforms, userOS)) log.info(`Full list: ${url}`);
   exit(1);
 }
 
@@ -1351,7 +1356,7 @@ async function patchAndroidGradleSigning(androidGenDir: string): Promise<void> {
   if (!hasAndroidBlock || !hasBuildTypesBlock || !hasReleaseBlock) {
     log.warn(`Could not safely patch ${gradlePath}.`);
     log.warn(`Expected "android {", "buildTypes {", and a release { ... } block. Found: android=${hasAndroidBlock}, buildTypes=${hasBuildTypesBlock}, release=${hasReleaseBlock}.`);
-    log.info("Add this block manually (same as Tauri's docs): https://v2.tauri.app/distribute/sign/android/");
+    log.info(`Add this block manually (see the Android guide): ${SIGNING_DOCS.android}`);
     log.plain(`
 ${c.dim("// Top of the file:")}
 import java.io.FileInputStream
@@ -1432,7 +1437,7 @@ if (keystorePropertiesFile.exists()) {
     log.success("Wired release signingConfig into build.gradle.kts");
   } catch (err) {
     log.warn(`Could not write ${gradlePath}: ${(err as Error).message}`);
-    log.info("Configure it manually: https://v2.tauri.app/distribute/sign/android/");
+    log.info(`Configure it manually: ${SIGNING_DOCS.android}`);
   }
 }
 
@@ -2291,11 +2296,11 @@ const SIGNING_LABEL: Record<SigningTarget, string> = {
 };
 
 const SIGNING_DOCS: Record<SigningTarget, string> = {
-  macos: "https://v2.tauri.app/distribute/sign/macos/",
-  windows: "https://v2.tauri.app/distribute/sign/windows/",
-  linux: "https://v2.tauri.app/distribute/sign/linux/",
-  ios: "https://v2.tauri.app/distribute/sign/ios/",
-  android: "https://v2.tauri.app/distribute/sign/android/",
+  macos: `${DOCS_BASE}/platform-macos#code-signing`,
+  windows: `${DOCS_BASE}/platform-windows#code-signing`,
+  linux: `${DOCS_BASE}/platform-linux#code-signing`,
+  ios: `${DOCS_BASE}/platform-ios#code-signing`,
+  android: `${DOCS_BASE}/platform-android#code-signing`,
 };
 
 const signingHint = (platform: TauriPlatform): string => `Set it up later with: create-bini-app sign ${platform}`;
@@ -2647,7 +2652,7 @@ async function setupTauri(
     }
   }
 
-  printToolchainHint(pm);
+  printToolchainHint(pm, platforms, userOS);
   log.success(`Tauri setup complete for ${platforms.join(", ")}`);
 }
 
@@ -3114,7 +3119,19 @@ const NATIVE_SCRIPTS: Record<TauriPlatform, string[]> = {
 const SHARED_NATIVE_SCRIPTS = ["dev:native", "tauri", "sign", "doctor"];
 
 const TAURI_SCOPE_PREFIX = "@tauri-apps/";
-const NATIVE_EXTRA_DEPS = ["cross-env"];
+const NATIVE_EXTRA_DEPS = ["cross-env", "bini-native"];
+
+function listNativeDeps(root: string): string[] {
+  try {
+    const pkg = readJsonSync(path.join(root, "package.json"));
+    const names = (["dependencies", "devDependencies"] as const).flatMap((section) =>
+      Object.keys((pkg[section] ?? {}) as Record<string, unknown>)
+    );
+    return [...new Set(names.filter((n) => n.startsWith(TAURI_SCOPE_PREFIX) || NATIVE_EXTRA_DEPS.includes(n)))];
+  } catch {
+    return [];
+  }
+}
 
 async function removeNativeFromPackageJson(
   root: string,
@@ -3163,12 +3180,27 @@ function removeDirIfEmpty(dir: string): void {
   } catch {}
 }
 
+const LEGACY_POLYFILL_MARKER = "@bini-native:polyfills";
+
 async function restoreWebMain(root: string, project: DetectedProject): Promise<void> {
+  // bini-native now injects `virtual:bini-native` while Vite runs and leaves src/main.* alone.
+  // Only projects set up with an older bini-native carry a written polyfill block that must go.
+  const legacy = (["tsx", "jsx"] as const)
+    .map((ext) => ({ ext, file: path.join(root, `src/main.${ext}`) }))
+    .find(({ file }) => {
+      try {
+        return fs.readFileSync(file, "utf-8").includes(LEGACY_POLYFILL_MARKER);
+      } catch {
+        return false;
+      }
+    });
+  if (!legacy) return;
+
+  const { ext: mainExt, file: dest } = legacy;
+  const useTypeScript = mainExt === "tsx";
   const pkg = readJsonSync(path.join(root, "package.json")) as AnyJson;
   const deps: Record<string, string> = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
-  const useTypeScript = Boolean(deps.typescript) || fs.existsSync(path.join(root, "tsconfig.json"));
   const styling: StylingOption = deps.tailwindcss ? "Tailwind" : "None";
-  const mainExt: FileExtension = useTypeScript ? "tsx" : "jsx";
 
   const vars = buildTemplateVars({
     projectName: project.name,
@@ -3178,15 +3210,14 @@ async function restoreWebMain(root: string, project: DetectedProject): Promise<v
     pm: project.pm,
   });
   const langDir = useTypeScript ? "typescript" : "javascript";
-  const dest = path.join(root, `src/main.${mainExt}`);
 
   try {
     await copyTemplate(`${langDir}/main.${mainExt}`, dest, vars);
-    log.success(`Replaced src/main.${mainExt} with the latest template (no Tauri imports).`);
+    log.success(`Replaced src/main.${mainExt} with the latest template to drop the old bini-native polyfill block.`);
   } catch (err) {
     log.warn(`Could not restore src/main.${mainExt}: ${(err as Error).message}`);
     addFollowUp(
-      `Copy templates/${langDir}/main.${mainExt} to src/main.${mainExt} and remove any @bini-native polyfill block.`
+      `Copy templates/${langDir}/main.${mainExt} to src/main.${mainExt}, or delete the old @bini-native polyfill block from it.`
     );
   }
 }
@@ -3242,7 +3273,7 @@ async function removePlatforms(requested: TargetPlatform[], flags: CliFlags): Pr
 
   const effects: string[] = [];
   if (removeAll) {
-    effects.push("src-tauri/ (including any Rust code you added), the native scripts and the Tauri packages in package.json");
+    effects.push("src-tauri/ (including any Rust code you added), the native scripts and the native packages (Tauri, bini-native) in package.json");
   } else {
     if (targets.includes("android")) effects.push("src-tauri/gen/android");
     if (targets.includes("ios")) effects.push("src-tauri/gen/apple");
@@ -3272,20 +3303,24 @@ async function removePlatforms(requested: TargetPlatform[], flags: CliFlags): Pr
       const pm = project.pm;
 
       const scriptKeys = [...Object.values(NATIVE_SCRIPTS).flat(), ...SHARED_NATIVE_SCRIPTS];
-      if (await removeNativeFromPackageJson(root, scriptKeys, true)) {
-        log.success("Removed native scripts and packages from package.json");
+      const nativeDeps = listNativeDeps(root);
+      if (await removeNativeFromPackageJson(root, scriptKeys, false)) {
+        log.success("Removed native scripts from package.json");
       }
 
       await restoreWebMain(root, project);
 
-      const uninstallCmd = pm === "npm" ? "uninstall" : "remove";
-      const sp = clack.spinner();
-      sp.start("Pruning native packages from node_modules...");
-      if (!runBin(pm, [uninstallCmd, "@tauri-apps/cli", "@tauri-apps/api", "cross-env"], root, 120_000)) {
-        sp.stop("Could not prune node_modules.");
-        log.warn(`Run manually: ${pm} ${uninstallCmd} @tauri-apps/cli @tauri-apps/api cross-env`);
-      } else {
-        sp.stop("Pruned node_modules.");
+      if (nativeDeps.length > 0) {
+        const uninstallCmd = pm === "npm" ? "uninstall" : "remove";
+        const sp = clack.spinner();
+        sp.start("Removing native packages...");
+        if (runBin(pm, [uninstallCmd, ...nativeDeps], root, 120_000)) {
+          sp.stop("Removed native packages.");
+        } else {
+          sp.stop("Could not remove native packages with the package manager.");
+          await removeNativeFromPackageJson(root, [], true);
+          log.warn(`Cleaned package.json by hand. Refresh node_modules and the lockfile with: ${pm} install`);
+        }
       }
 
       for (const rel of [SIGNING_ENV_FILE, "keystore.jks"]) {
@@ -3305,7 +3340,7 @@ async function removePlatforms(requested: TargetPlatform[], flags: CliFlags): Pr
 
       safeRm(tauriDir, root);
       log.success("Removed src-tauri/");
-      log.info("vite.config.js and .gitignore were left unchanged (native paths are gated by isTauri or already ignored).");
+      log.info("vite.config and .gitignore were left unchanged (native paths are gated by isTauri or already ignored).");
     } else {
       if (targets.includes("android")) {
         safeRm(path.join(tauriDir, "gen", "android"), root);
