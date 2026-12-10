@@ -1,13 +1,11 @@
 import { Hono } from 'hono'
 
-const app = new Hono()
+const app = new Hono().basePath('/api')
 
-app.all('/hello', (c) => {
-  return c.json({
-    message  : 'Hello from Bini.js!',
-    timestamp: new Date().toISOString(),
-    method   : c.req.method,
-  })
-})
+app.all('/hello', (c) => c.json({
+  message: 'Hello from Bini.js!',
+  timestamp: new Date().toISOString(),
+  method: c.req.method,
+}))
 
 export default app
